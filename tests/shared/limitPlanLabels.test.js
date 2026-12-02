@@ -118,6 +118,7 @@ test('an old and an upgraded device reporting one Claude account agree on its pl
 test('Antigravity plan labels compact Google AI plan names for the provider row', async () => {
   async function antigravityLabel(accountPlan) {
     const provider = await fetchAntigravityLimits({}, {
+      antigravityCliQuota: async () => null,
       antigravityProbe: async () => ({
         accountPlan,
         accountEmail: 'a@b.com',

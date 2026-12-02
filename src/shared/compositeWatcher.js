@@ -20,7 +20,10 @@ const { EventEmitter } = require('node:events');
 // roots that keep the per-directory walk; `recursive` are the roots that go to
 // the kernel. The caller decides the split, so this module needs nothing from
 // the collector and the two can be required in either order.
-function createCompositeWatcher({ chokidar, recursive = [], walked = [], options = {} }, deps = {}) {
+// `ignoreRecursiveEvent` is the walk's own matcher: the kernel reports every
+// entry under a recursive root, so the files the walk would never have watched
+// are dropped here instead.
+function createCompositeWatcher({ chokidar, recursive = [], walked = [], options = {}, ignoreRecursiveEvent = null }, deps = {}) {
   const { createRecursiveWatcher } = deps.recursiveWatcher || require('./recursiveWatcher');
 
   const emitter = new EventEmitter();
@@ -36,7 +39,10 @@ function createCompositeWatcher({ chokidar, recursive = [], walked = [], options
 
   if (recursive.length > 0) {
     const recursiveWatcher = createRecursiveWatcher(recursive, {
-      onEvent: (event, filePath) => emitter.emit('all', event, filePath),
+      onEvent: (event, filePath) => {
+        if (ignoreRecursiveEvent?.(filePath)) return;
+        emitter.emit('all', event, filePath);
+      },
       onError: (error) => emitter.emit('error', error),
       onReady: settleReady
     });

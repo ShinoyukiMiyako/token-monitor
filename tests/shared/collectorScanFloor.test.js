@@ -14,6 +14,7 @@ const { performance } = require('node:perf_hooks');
 
 const { installSourceEnvGuard } = require('../helpers/sourceEnv');
 const { installInProcessWatchHost } = require('../helpers/watchHost');
+const { withoutWindowedScan } = require('../helpers/tokscaleWithoutWindows');
 
 const collectorPath = require.resolve('../../src/shared/collector');
 
@@ -48,16 +49,22 @@ async function withCollector(options, run) {
   const originalSharedDir = process.env.TOKEN_MONITOR_SHARED_DIR;
   process.env.TOKEN_MONITOR_SHARED_DIR = tmp;
 
-  const chokidar = require('chokidar');
+  const chokidar = require('../../src/shared/fileWatcher');
   const originalWatch = chokidar.watch;
   let watchHandler = null;
-  chokidar.watch = () => ({
-    on: (event, handler) => { if (event === 'all') watchHandler = handler; },
-    close: () => {}
-  });
+  chokidar.watch = () => {
+    const watcher = {
+      on(event, handler) {
+        if (event === 'all') watchHandler = handler;
+        return watcher;
+      },
+      close() {}
+    };
+    return watcher;
+  };
   const childProcess = require('node:child_process');
   const originalSpawn = childProcess.spawn;
-  childProcess.spawn = () => {
+  childProcess.spawn = withoutWindowedScan(() => {
     const child = new EventEmitter();
     child.stdout = new EventEmitter();
     child.stderr = new EventEmitter();
@@ -68,7 +75,7 @@ async function withCollector(options, run) {
       child.emit('close', 0);
     }, 5);
     return child;
-  };
+  });
 
   let handle = null;
   try {

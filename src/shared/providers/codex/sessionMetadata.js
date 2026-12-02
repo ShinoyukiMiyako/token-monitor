@@ -1,15 +1,15 @@
 'use strict';
 
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { resolveSqlite, openDb } = require('../../sqliteReadOnly');
-const { findCodexSessionFiles, codexSessionFile } = require('../../sessionFiles');
-const t3SessionMetadata = require('../../t3SessionMetadata');
+const { findCodexSessionFiles, codexSessionFile, codexHomeDir, codexSessionHomes } = require('../../sessionFiles');
+const t3SessionMetadata = require('../../t3/sessionMetadata');
 const { expandHomePath, t3HomeDir, discoverT3DbPaths } = t3SessionMetadata;
 const { nativeIdForFile } = require('./sessionIdentity');
 const { shouldReadSessionContext } = require('../../sessionContext');
 const { normalizeReasoningEffort } = require('../../sessionLive');
+const { normalizeLatestModel } = require('../../usage');
 const { readCodexSessionState, readCodexSessionContext, readCodexTurnEnded } = require('./sessionContext');
 
 const TITLE_MAX_CODE_POINTS = 96;
@@ -41,16 +41,6 @@ function cleanSessionTitle(value) {
   return truncateText(cleanText(withoutAttachments));
 }
 
-function codexHomeDir(options = {}) {
-  const homeDir = options.homeDir || os.homedir();
-  const env = options.env || process.env;
-  if (options.useEnvRoot !== false) {
-    const configured = cleanText(env.CODEX_HOME);
-    if (configured) return path.resolve(configured);
-  }
-  return path.join(homeDir, '.codex');
-}
-
 function versionedDbFiles(dir, deps = {}) {
   const readdirSync = deps.readdirSync || fs.readdirSync;
   let names;
@@ -67,11 +57,11 @@ function versionedDbFiles(dir, deps = {}) {
 
 function discoverDbPaths(options = {}) {
   if (Array.isArray(options.dbPaths)) return [...new Set(options.dbPaths.map(String).filter(Boolean))];
-  const root = codexHomeDir(options);
-  return [...new Set([
+  // The primary home answers first; readSessionMeta keeps the first row per id.
+  return [...new Set(codexSessionHomes(options).flatMap((root) => [
     ...versionedDbFiles(root, options),
     ...versionedDbFiles(path.join(root, 'sqlite'), options)
-  ])];
+  ]))];
 }
 
 function isBackgroundReview(row) {
@@ -133,7 +123,7 @@ function readSessionMeta(sessionIds, deps = {}) {
       db = openDb(dbPath, sqliteMod);
       const columns = new Set(db.prepare('PRAGMA table_info(threads)').all().map((column) => String(column.name)));
       if (!columns.has('id')) continue;
-      const fields = ['name', 'title', 'thread_source', 'source', 'reasoning_effort'];
+      const fields = ['name', 'title', 'thread_source', 'source', 'model', 'reasoning_effort'];
       for (let offset = 0; offset < candidateIds.length; offset += QUERY_CHUNK_SIZE) {
         const chunk = candidateIds.slice(offset, offset + QUERY_CHUNK_SIZE).filter((id) => !metaByThreadId.has(id));
         if (chunk.length === 0) continue;
@@ -148,10 +138,12 @@ function readSessionMeta(sessionIds, deps = {}) {
             continue;
           }
           const title = titleForRow(row);
+          const latestModel = normalizeLatestModel(row.model, 'codex');
           const reasoningEffort = normalizeReasoningEffort(row.reasoning_effort);
-          if (!title && !reasoningEffort) continue;
+          if (!title && !latestModel && !reasoningEffort) continue;
           metaByThreadId.set(id, {
             ...(title ? { title } : {}),
+            ...(latestModel ? { latestModel } : {}),
             ...(reasoningEffort ? { reasoningEffort } : {})
           });
           if (isGeneratedTitle(row)) generatedTitleIds.add(id);
@@ -185,15 +177,23 @@ function readT3SessionMeta(sessionIds, deps = {}) {
 }
 
 function filesForSessionIds(sessionIds, { home, deps }) {
-  const codexHome = codexHomeDir({ homeDir: home, env: deps.env, useEnvRoot: !deps.scopedHome });
+  const homeOptions = { homeDir: home, env: deps.env, useEnvRoot: !deps.scopedHome, customScanPaths: deps.customScanPaths };
+  const codexHomes = codexSessionHomes(homeOptions);
   const files = new Map();
-  const missing = new Set();
-  for (const id of sessionIds) {
-    const file = codexSessionFile(home, id, { codexHome });
-    if (file) files.set(id, file);
-    else missing.add(id);
+  const missing = new Set(sessionIds);
+  for (const codexHome of codexHomes) {
+    if (missing.size === 0) break;
+    for (const id of [...missing]) {
+      const file = codexSessionFile(home, id, { codexHome });
+      if (!file) continue;
+      files.set(id, file);
+      missing.delete(id);
+    }
+    for (const [id, file] of findCodexSessionFiles(codexHome, missing)) {
+      files.set(id, file);
+      missing.delete(id);
+    }
   }
-  for (const [id, file] of findCodexSessionFiles(codexHome, missing)) files.set(id, file);
   return files;
 }
 
@@ -219,7 +219,8 @@ function resolveSessionMetadata(sessionIds, context) {
       ...(deps.codexDeps || {}),
       titleSourceById: generatedTitleById,
       homeDir: home,
-      env: deps.env
+      env: deps.env,
+      customScanPaths: deps.customScanPaths
     }));
   for (const [sessionId, meta] of readMetadata(sessionIds)) {
     result.set(sessionId, { ...(metadata.get(`codex:${sessionId}`) || {}), ...meta });
@@ -263,6 +264,7 @@ function resolveSessionMetadata(sessionIds, context) {
     // A fresh turn (including an explicit unknown) wins over the catalog.
     // Age or a failed read alone must not erase this persistent setting.
     if (Object.prototype.hasOwnProperty.call(state, 'reasoningEffort')) meta.reasoningEffort = state.reasoningEffort;
+    if (Object.prototype.hasOwnProperty.call(state, 'latestModel')) meta.latestModel = state.latestModel;
     const sessionContext = deps.readCodexSessionContext ? readContext(filePath) : state.context;
     // The turn boundary rides the same tail and answers the other half of the
     // question the window cannot: whether the agent is still generating.

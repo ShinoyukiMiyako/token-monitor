@@ -157,7 +157,9 @@ test('recursiveWatchCandidates never hands a pruned root to the kernel', () => {
   // workspace.json; Hermes and MiMo are the same shape. A recursive watch cannot
   // decline to descend, so routing one there would make every unrelated write
   // under it a scan trigger — the issue #38 runaway.
-  const clients = 'claude,copilot,hermes,micode';
+  // Clients whose policies decline directories: Claude's only drops files, which
+  // this probe could not tell apart.
+  const clients = 'copilot,hermes,micode';
   const roots = clientSourceRoots(clients);
   const isPruned = watchIgnoreMatcher(clients);
   assert.ok(typeof isPruned === 'function', 'this client set must actually have pruning policies');
@@ -177,7 +179,9 @@ test('recursiveWatchCandidates never hands a pruned root to the kernel', () => {
 });
 
 test('recursiveWatchCandidates refuses a root that merely contains a pruned one', () => {
-  const clients = 'claude,copilot,hermes,micode';
+  // Clients whose policies decline directories: Claude's only drops files, which
+  // this probe could not tell apart.
+  const clients = 'copilot,hermes,micode';
   const roots = clientSourceRoots(clients);
   const isPruned = watchIgnoreMatcher(clients);
   let prunedRoot = '';
@@ -196,14 +200,41 @@ test('recursiveWatchCandidates refuses a root that merely contains a pruned one'
   assert.deepEqual(split.walked, [parent]);
 });
 
-test('recursiveWatchCandidates sends an unpruned session tree to the kernel', () => {
+test('recursiveWatchCandidates sends a session tree that only drops files to the kernel', () => {
   // The whole point: ~/.claude/projects is the tree with tens of thousands of
-  // entries and no pruning policy, so it must be the one that gets a single
-  // recursive watch.
+  // entries, and its policy only drops non-transcript files without declining a
+  // directory, so it must be the one that gets a single recursive watch.
   const claudeProjects = path.join(os.homedir(), '.claude', 'projects');
   const split = withRecursiveEnv('1', () => recursiveWatchCandidates([claudeProjects], 'claude', { platform: 'win32' }));
   assert.deepEqual(split.recursive, [claudeProjects]);
   assert.deepEqual(split.walked, []);
+});
+
+test('a recursive root drops the events its walk would never have reported', async () => {
+  const { createCompositeWatcher } = require('../../src/shared/compositeWatcher');
+  const claudeProjects = path.join(os.homedir(), '.claude', 'projects');
+  const ignored = watchIgnoreMatcher('claude');
+  assert.equal(typeof ignored, 'function', 'the Claude tree must carry its file policy');
+  let deliver = null;
+  const recursiveWatcher = {
+    createRecursiveWatcher: (dirs, handlers) => {
+      deliver = handlers.onEvent;
+      setImmediate(() => handlers.onReady());
+      return { close() {} };
+    }
+  };
+  const watcher = createCompositeWatcher(
+    { chokidar: null, recursive: [claudeProjects], walked: [], ignoreRecursiveEvent: ignored },
+    { recursiveWatcher }
+  );
+  const delivered = [];
+  watcher.on('all', (_event, filePath) => delivered.push(filePath));
+  const transcript = path.join(claudeProjects, 'project', 'session.jsonl');
+  const toolOutput = path.join(claudeProjects, 'project', 'session', 'tool-results', 'output.txt');
+  deliver('change', toolOutput);
+  deliver('change', transcript);
+  assert.deepEqual(delivered, [transcript], 'only the files the walk would watch reach the collector');
+  await watcher.close();
 });
 
 test('openWatch hands unpruned usage roots to the kernel and only the rest to chokidar', async () => {
