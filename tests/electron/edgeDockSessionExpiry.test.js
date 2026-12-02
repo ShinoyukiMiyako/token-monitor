@@ -21,7 +21,7 @@ const dock = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'electron',
 // module before the fix: a default tracker reported `nextExpiryAt` 8015 and the delay
 // computed as 20ms, an epoch one reported 1789898282825 and 8020ms.
 test('the dock rate tracker is read on the same clock its timer is scheduled with', () => {
-  const tracker = main.slice(main.indexOf('function edgeDockLiveRateSample('), main.indexOf('// Week / last-7 / last-30 are not collector periods'));
+  const tracker = main.slice(main.indexOf('function edgeDockLiveRateSample('), main.indexOf('// Only ranges without a matching local snapshot'));
   assert.match(tracker, /createLiveTokenRateGroupTracker\(\{/);
   assert.match(tracker, /now: Date\.now,/);
   assert.match(tracker, /Math\.max\(0, expiresAt - Date\.now\(\)\)/);
@@ -42,12 +42,13 @@ test('the dock rate tracker is read on the same clock its timer is scheduled wit
 });
 
 test('the dock rate stays live for the whole wait on the next scan', () => {
-  const source = main.slice(main.indexOf('function edgeDockLiveRateSample('), main.indexOf('// Week / last-7 / last-30 are not collector periods'));
+  const source = main.slice(main.indexOf('function edgeDockLiveRateSample('), main.indexOf('// Only ranges without a matching local snapshot'));
   let now = 1000;
   const context = {
     settings: { deviceId: 'here', minScanIntervalMs: 15000 }, mode: 'local', Date: { now: () => now },
     tokenRateApi: require('../../src/electron/renderer/tokenRatePresentation'), edgeDockShowsLiveRate: () => true,
     edgeDockRateTracker: null, edgeDockRateContext: '', edgeDockRateTimer: null,
+    edgeDockRateHistory: require('../../src/electron/renderer/tokenRatePresentation').createLiveTokenRateHistory({ now: () => now }),
     clearTimeout() {}, setTimeout: () => 1, repaintDockSurfaces() {}
   };
   const project = vm.runInNewContext(`${source}; edgeDockLiveRateSample`, context);

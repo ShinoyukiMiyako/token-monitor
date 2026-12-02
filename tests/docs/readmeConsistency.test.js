@@ -59,6 +59,7 @@ const supportedToolOrder = [
   'OpenClaw',
   'Cursor IDE / Cursor CLI / Grok Bot',
   'Antigravity',
+  'Gemini CLI',
   'Cline',
   'Amp',
   'Factory Droid',
@@ -90,6 +91,11 @@ const supportedToolOrder = [
   'Devin CLI / Devin Desktop',
   'fx',
   'MiniMax / MiniMax Code',
+  'Mistral Vibe',
+  'Prime Agent',
+  'Jcode',
+  'Junie',
+  'OpenCodeReview',
   'TypeSafe',
   'OpenRouter',
   'Volcengine',
@@ -99,6 +105,8 @@ const supportedToolOrder = [
   'StepFun',
   'Notion AI',
   'Manus',
+  'Hark',
+  'OpenDesign',
   'Third-party APIs'
 ];
 
@@ -110,6 +118,7 @@ const supportedToolIdOrder = [
   'openclaw',
   'cursor',
   'antigravity',
+  'gemini-cli',
   'cline',
   'amp',
   'droid',
@@ -141,6 +150,11 @@ const supportedToolIdOrder = [
   'devin',
   'fx',
   'minimax',
+  'mistral',
+  'prime-agent',
+  'jcode',
+  'junie',
+  'opencodereview',
   'typesafe',
   'openrouter',
   'volcengine',
@@ -150,6 +164,8 @@ const supportedToolIdOrder = [
   'stepfun',
   'notion',
   'manus',
+  'hark',
+  'opendesign',
   'thirdparty'
 ];
 
@@ -369,7 +385,7 @@ test('translated guides link every locale from their language switcher', () => {
 test('WSL SQLite guides state and verify the Node.js prerequisite', () => {
   for (const file of ['docs/wsl-sqlite-setup.md', 'docs/wsl-sqlite-setup.zh-CN.md', 'docs/wsl-sqlite-setup.zh-TW.md']) {
     const guide = read(file);
-    assert.match(guide, /Node\.js 22\.15\.0/, file);
+    assert.match(guide, /Node\.js 22\.22\.0/, file);
     assert.match(guide, /node --version\nnpm --version\n/, file);
   }
 });

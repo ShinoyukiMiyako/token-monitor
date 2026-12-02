@@ -4,6 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { NOTCH_METRICS, notchPeekBounds, notchCanvasBounds, notchGeometry, notchBounds, notchCommands, translateCommands, interpolateCommands, rectContains } = require('./geometry');
 const { toSvgPath, toPolygons } = require('../renderer/edgeDock/shapes');
+const { themePaletteKey, themePalette } = require('../renderer/themePresets');
 const { notchGlassGeometry } = require('../renderer/notch/renderer');
 const { readMacNotchScreens } = require('./screen');
 const { notchBlurBounds } = require('./blur');
@@ -93,7 +94,7 @@ function normalizeNotchShape(value) {
 // One persistent panel shell shares data with the side dock; window ownership,
 // intent and IPC are independent.
 function createNotchController({ BrowserWindow, ipcMain, screen, getSettings,
-  rendererDir, preloadPath, platform = process.platform, readScreens = readMacNotchScreens,
+  rendererDir, preloadPath, platform = process.platform, getSystemColorScheme, readScreens = readMacNotchScreens,
   nativeGlass = () => false, liquidGlass = () => null, createGlass, applyShapeMask,
   onWebSurfaceChanged = () => {}, onSwitchCodexAccount, onToggleRateMode, onCapabilitiesChanged = () => {}, installNonActivatingInput = () => {}, blurAvailable = () => false, applyBlurMask, primaryButtonDown = () => null, naturalScrolling = () => true, monitorScrollGesture, prefersReducedMotion = () => false, isFullScreen = () => false, performHaptic = () => false, canRefreshLimits = () => false, onRefreshLimits,
   logger = () => {} }) {
@@ -102,6 +103,7 @@ function createNotchController({ BrowserWindow, ipcMain, screen, getSettings,
   let materialKey = '', running = false, expanded = false, peeked = false, hoverTicked = false, locked = false;
   let capabilities = null, scrollBinding = null;
   let appearance = {}, data = { cells: [], summary: null };
+  let panelLimitsDemand = false;
   let nativeScreens = { screens: [], mainDisplayId: null }, geometryReadAt = -Infinity, geometryDirty = true;
   let geometryConfigs = new Map(), displays = [], primaryDisplay = null;
   const ignoredMouse = {};
@@ -261,15 +263,15 @@ function createNotchController({ BrowserWindow, ipcMain, screen, getSettings,
     return edgeDockBackdropMode({ macBackdrop: settings().macBackdrop, edgeDockMacBackdrop: normalizeNotchStyle(settings().notchStyle) });
   }
 
-  function glassOptions(surface) {
+  function glassOptions(surface, current = layout()) {
     const mode = backdropMode();
     // An attached panel joins a black camera housing, so its material keeps a
     // dark appearance even when the widget uses a light palette. The hardware
     // scrim owns its tint: applying the widget tint too would darken it twice.
     // Detached capsules retain the widget's appearance/tint.
-    const attached = surface === 'notch' && layout()?.geometry.notched;
+    const attached = surface === 'notch' && current?.geometry.notched;
     return { dark: attached || liquidGlass()?.dark === true, style: liquidGlassStyle(mode),
-      tintOpacity: attached ? 0 : liquidGlassTint(settings(), mode) };
+      tintOpacity: attached ? 0 : liquidGlassTint(settings(), mode), tintBackground: liquidGlass()?.tintBackground };
   }
 
   function shape(surface, points, bounds, display, hardwareShade) {
@@ -293,8 +295,11 @@ function createNotchController({ BrowserWindow, ipcMain, screen, getSettings,
     onWebSurfaceChanged();
     const win = windows[surface];
     if (!alive(win) || !ready[surface] || !current) return;
+    const scheme = current.geometry.notched || settings().notchStyle === 'black' ? 'dark' : getSystemColorScheme();
+    const themeColors = themePalette(appearance, themePaletteKey(appearance, scheme));
     const base = { surface, notch: true, shape: shapes[surface], platform, osRelease: os.release(),
-      appearance: { ...appearance, zoomFactor: zoom(), notchWarnColors: settings().notchWarnColors === true,
+      appearance: { ...appearance, themeColors,
+        zoomFactor: zoom(), notchWarnColors: settings().notchWarnColors === true,
         edgeDockWarnColors: settings().notchWarnColors === true,
         edgeDockRunningIndicatorEnabled: settings().notchRunningIndicatorEnabled === true }, style: normalizeNotchStyle(settings().notchStyle), glass: nativeMaterial[surface] === true, liquidGlass: Boolean(glass[surface]) };
     const hasSummary = summaryVisible();
@@ -800,6 +805,7 @@ function createNotchController({ BrowserWindow, ipcMain, screen, getSettings,
   }
 
   function destroyWindows() {
+    panelLimitsDemand = false;
     stopScrollMonitor();
     destroyBlur();
     resetShellMotion(); refreshInFlight = null;
@@ -856,6 +862,13 @@ function createNotchController({ BrowserWindow, ipcMain, screen, getSettings,
         win.setHiddenInMissionControl?.(true); win.setOpacity(0); ignoreMouse(s, true);
         win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
         win.webContents.on('will-navigate', (event) => event.preventDefault());
+        const releaseQuota = () => {
+          if (windows[s] !== win) return;
+          panelLimitsDemand = false; ready[s] = false;
+          onWebSurfaceChanged();
+        };
+        win.webContents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => { if (!inPlace && mainFrame !== false) releaseQuota(); });
+        win.webContents.on('render-process-gone', releaseQuota);
         win.webContents.on('did-fail-load', (_event, code, message) => logger(`[top-notch] renderer failed: ${code} ${message}`));
         win.loadFile(path.join(rendererDir, 'edgeDock', 'index.html'), { query: { surface: s } })
           .catch(error => logger(`[top-notch] ${s} load failed: ${error.message}`));
@@ -869,17 +882,27 @@ function createNotchController({ BrowserWindow, ipcMain, screen, getSettings,
     updateGlassAppearance();
     startScrollMonitor();
     refreshGeometry(); visibility();
-    if (restoreSummary) refreshLayout();
+    refreshLayout();
     if (!pollTimer) schedulePoll();
   }
-  function stop() {
-    running = expanded = peeked = hoverTicked = nearTop = fullScreen = summaryDismissed = pointerInside = capturing = false; fullScreenCheckedAt = -Infinity; fullScreenDisplayId = null; enterAt = leaveAt = null;
+  function stop({ preserveSummary = false } = {}) {
+    // Screen lock tears the surface down and rebuilds it on unlock. Keep the
+    // user's dismissed-summary choice across that cycle; an ordinary stop (for
+    // example disabling the notch) still resets it.
+    if (!preserveSummary) summaryDismissed = false;
+    running = expanded = peeked = hoverTicked = nearTop = fullScreen = pointerInside = capturing = false; fullScreenCheckedAt = -Infinity; fullScreenDisplayId = null; enterAt = leaveAt = null;
     clearTimeout(pollTimer); pollTimer = null;
     if (screenListeners) { for (const event of ['display-added', 'display-removed', 'display-metrics-changed']) screen.removeListener(event, invalidateGeometry); screenListeners = false; }
     destroyWindows();
   }
   const handlers = {
-    'topNotch:ready': (event) => { const s = ownedSender(event.sender); if (!s) return; ready[s] = true; lastSent[s] = ''; refreshLayout(); send(s); visibility(); },
+    'topNotch:ready': (event) => {
+      const s = ownedSender(event.sender); if (!s) return;
+      // A shared renderer can leave a new or reloaded view opaque. Restore the
+      // transparent canvas after page initialization, before revealing it.
+      windows[s].setBackgroundColor('#00000000');
+      ready[s] = true; lastSent[s] = ''; refreshLayout(); send(s); visibility();
+    },
     'topNotch:frame': (event, payload) => {
       if (ownedSender(event.sender) !== 'notch' || !motion || payload?.id !== motion.id
         || !Number.isFinite(payload?.elapsed) || payload.elapsed < motion.elapsed) return;
@@ -909,6 +932,11 @@ function createNotchController({ BrowserWindow, ipcMain, screen, getSettings,
     'topNotch:toggleRateMode': (event) => {
       if (!ownedSender(event.sender)) return;
       try { onToggleRateMode?.(); } catch (error) { logger(`[top-notch] rate mode toggle failed: ${error.message}`); }
+    },
+    'topNotch:limitsDemand': (event, active) => {
+      if (ownedSender(event.sender) !== 'notch' || panelLimitsDemand === (active === true)) return;
+      panelLimitsDemand = active === true;
+      onWebSurfaceChanged();
     },
     'topNotch:dismiss': (event) => { if (ownedSender(event.sender)) setExpanded(false); },
     // Forwarded moves arrive before the next cursor poll; the page sends no
@@ -940,7 +968,9 @@ function createNotchController({ BrowserWindow, ipcMain, screen, getSettings,
     if (!ownedSender(event.sender)) return { ok: false, error: 'Unknown surface' };
     return onSwitchCodexAccount?.(String(payload?.accountId || '')) || { ok: false, error: 'Unavailable' };
   });
-  return { sync, stop, poll, isRunning: () => running, getCapabilities: () => capabilities,
+  return { sync, stop, poll, isRunning: () => running,
+    quotaVisibility: () => ({ panel: running && ready.notch && alive(windows.notch) && !locked && !shellHidden() && expanded && panelLimitsDemand,
+      summary: running && ready.notch && alive(windows.notch) && !locked && !shellHidden() && summaryVisible() }), getCapabilities: () => capabilities,
     webSurface: (host) => host === windows.notch?.webContents ? { kind: 'notch', visible: running && expanded && !locked && !motion && progress === 1, preparing: running && expanded && !locked && Boolean(motion),
       summaryVisible: running && ready.notch && !locked && summaryMeasured && summaryVisible() && !shellHidden() } : null,
     owns: (win) => surfaces.some((s) => win === windows[s] && alive(win)),

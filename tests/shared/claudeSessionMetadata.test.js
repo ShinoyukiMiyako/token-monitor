@@ -223,6 +223,98 @@ test('readSessionTurnEnded follows the newest stop_reason, and tool_use is not a
   assert.equal(readSessionTitle(both.file, { cache }), 'Shared pass');
 });
 
+test('readSessionTurnEnded does not treat a local slash command like /compact as a new turn', (t) => {
+  // Claude Desktop has no live registry, so a manual /compact is read from the
+  // transcript alone. The client writes the command and its output as plain
+  // user records after the summary, and no response follows: counting them as
+  // prompts left the session running until the recency window expired.
+  const { readSessionTurnEnded } = require('../../src/shared/providers/claude/sessionMetadata');
+  const assistant = (stop) => JSON.stringify({ type: 'assistant', message: { id: `msg_${stop}`, stop_reason: stop } });
+  const user = (content, extra = {}) => JSON.stringify({ type: 'user', ...extra, message: { role: 'user', content } });
+  const caveat = user('<local-command-caveat>The command below was run directly in Claude Code, not sent to you as a request, and its output goes straight to the user.</local-command-caveat>', { isMeta: true });
+  const compactCommand = user('<command-name>/compact</command-name>\n            <command-message>compact</command-message>\n            <command-args></command-args>');
+  const compacted = user('<local-command-stdout>Compacted </local-command-stdout>');
+  const manualCompact = [
+    assistant('end_turn'),
+    JSON.stringify({ type: 'system', subtype: 'compact_boundary', compactMetadata: { trigger: 'manual' } }),
+    user('This session is being continued from a previous conversation.', { isCompactSummary: true, isVisibleInTranscriptOnly: true }),
+    caveat,
+    compactCommand,
+    compacted,
+    JSON.stringify({ type: 'attachment' })
+  ];
+  const compact = fixture(manualCompact);
+  t.after(() => fs.rmSync(compact.dir, { recursive: true, force: true }));
+  const cache = new Map();
+  assert.equal(readSessionTurnEnded(compact.file, { cache }), true, 'a local command does not reopen the finished turn');
+
+  // The caveat covers only the command it introduces; a later prompt still starts a turn.
+  fs.appendFileSync(compact.file, `${user('next thing')}\n`);
+  assert.equal(readSessionTurnEnded(compact.file, { cache }), false);
+
+  // Without a caveat the command was sent to the model (a prompt command such
+  // as /goal is followed by its expansion and a response), so it is a prompt.
+  const promptCommand = fixture([assistant('end_turn'), user('<command-name>/goal</command-name>\n<command-message>goal</command-message>\n<command-args>ship it</command-args>')]);
+  t.after(() => fs.rmSync(promptCommand.dir, { recursive: true, force: true }));
+  assert.equal(readSessionTurnEnded(promptCommand.file, { cache: new Map() }), false);
+
+  // An append-only resume can stop between the caveat and the command it introduces.
+  const split = fixture(manualCompact.slice(0, 4));
+  t.after(() => fs.rmSync(split.dir, { recursive: true, force: true }));
+  const splitCache = new Map();
+  assert.equal(readSessionTurnEnded(split.file, { cache: splitCache }), true);
+  fs.appendFileSync(split.file, `${compactCommand}\n${compacted}\n`);
+  assert.equal(readSessionTurnEnded(split.file, { cache: splitCache }), true, 'the caveat survives the append resume');
+
+  // A scan can also stop after the command but before its newline. The record
+  // is applied at EOF and read again once the line ends, and both readings
+  // must see the caveat, for ordinary and oversized command records alike.
+  for (const [label, command] of [['ordinary', compactCommand],
+    ['oversized', user(`<command-name>/context</command-name><command-args>${'a'.repeat(100 * 1024)}</command-args>`)]]) {
+    const open = fixture([]);
+    t.after(() => fs.rmSync(open.dir, { recursive: true, force: true }));
+    fs.writeFileSync(open.file, `${manualCompact.slice(0, 4).join('\n')}\n${command}`);
+    const openCache = new Map();
+    assert.equal(readSessionTurnEnded(open.file, { cache: openCache }), true, `${label} command at EOF`);
+    fs.appendFileSync(open.file, `\n${compacted}\n`);
+    assert.equal(readSessionTurnEnded(open.file, { cache: openCache }), true, `${label} command read again after its newline`);
+  }
+
+  // The oversized path agrees with the ordinary parser on local command output.
+  const bigOutput = fixture([assistant('end_turn'), caveat, user('<command-name>/context</command-name>'),
+    user(`<local-command-stdout>${'z'.repeat(300 * 1024)}</local-command-stdout>`)]);
+  t.after(() => fs.rmSync(bigOutput.dir, { recursive: true, force: true }));
+  assert.equal(readSessionTurnEnded(bigOutput.file, { cache: new Map() }), true, 'oversized command output is not a prompt');
+});
+
+test('readSessionTurnEnded treats a user interrupt as the end of the turn', (t) => {
+  // Desktop's "rewind to here" stops the running turn in the old session, then
+  // forks a new one with the same title. The old transcript ends mid tool_use
+  // with the interrupt marker, and reading that as a prompt showed both
+  // sessions running side by side.
+  const { readSessionTurnEnded } = require('../../src/shared/providers/claude/sessionMetadata');
+  const text = (value) => JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: value }] } });
+  const lines = [
+    text('ship it'),
+    JSON.stringify({ type: 'assistant', message: { id: 'msg_1', stop_reason: 'tool_use' } }),
+    JSON.stringify({ type: 'user', toolUseResult: 'User rejected tool use', message: { role: 'user', content: [{ type: 'tool_result', is_error: true, content: 'The user doesn\'t want to proceed with this tool use.' }] } }),
+    text('[Request interrupted by user for tool use]')
+  ];
+  const rewound = fixture(lines);
+  t.after(() => fs.rmSync(rewound.dir, { recursive: true, force: true }));
+  const cache = new Map();
+  assert.equal(readSessionTurnEnded(rewound.file, { cache }), true);
+
+  // A prompt after the interrupt starts the next turn as usual.
+  fs.appendFileSync(rewound.file, `${text('try again')}\n`);
+  assert.equal(readSessionTurnEnded(rewound.file, { cache }), false);
+
+  // Stopped before any response arrived: the turn is over, not still open.
+  const early = fixture([text('ship it'), text('[Request interrupted by user]')]);
+  t.after(() => fs.rmSync(early.dir, { recursive: true, force: true }));
+  assert.equal(readSessionTurnEnded(early.file, { cache: new Map() }), true);
+});
+
 test('Claude session context uses the latest API input occupancy and model capacity', (t) => {
   const assistant = ({ model, input, write, read, output = 0 }) => JSON.stringify({
     type: 'assistant',
@@ -891,4 +983,255 @@ test('Claude session metadata indexes title records appended before a large writ
   ].join('\n') + '\n');
 
   assert.equal(readSessionTitle(file, { cache }), 'Renamed title');
+});
+
+test('Claude resolver falls back to the Desktop sidebar title when the transcript has none', (t) => {
+  const { resolveSessionMetadata } = require('../../src/shared/providers/claude/sessionMetadata');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'token-monitor-claude-desktop-title-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const projects = path.join(home, '.claude', 'projects', 'p');
+  fs.mkdirSync(projects, { recursive: true });
+  // A Remote Control spawn has no title record; a local session carries Desktop's title itself.
+  fs.writeFileSync(path.join(projects, 'remote.jsonl'), `${JSON.stringify({ type: 'user', message: { content: 'hi' } })}\n`);
+  fs.writeFileSync(path.join(projects, 'local.jsonl'), `${JSON.stringify({ type: 'custom-title', customTitle: 'Transcript title' })}\n`);
+  const store = path.join(home, 'Library', 'Application Support', 'Claude', 'claude-code-sessions', 'account', 'org');
+  fs.mkdirSync(store, { recursive: true });
+  const desktop = (name, session) => fs.writeFileSync(path.join(store, name), JSON.stringify(session));
+  desktop('local_a.json', { cliSessionId: 'remote', title: '  Desktop   title ', remoteControlSpawn: { rcChild: false } });
+  desktop('local_b.json', { cliSessionId: 'local', title: 'Stale Desktop title' });
+  desktop('local_c.json', { cliSessionId: 'unrequested', title: 'Other session' });
+  fs.writeFileSync(path.join(store, 'local_torn.json'), '{"cliSessionId":"remote","title":');
+  const context = {
+    home,
+    deps: { scopedHome: true, claudeMetadataDeps: { cache: new Map() } },
+    metadata: new Map(),
+    fileSessionMetadata: (_id, _file, meta) => ({ ...meta })
+  };
+  const ids = new Set(['remote', 'local']);
+  // Feed results back as the collector's metadata cache does, so a stale title would carry over.
+  const titles = () => {
+    const result = resolveSessionMetadata(ids, context);
+    for (const [id, meta] of result) context.metadata.set(`claude:${id}`, meta);
+    return Object.fromEntries([...result].map(([id, meta]) => [id, meta.title]));
+  };
+
+  assert.deepEqual(titles(), { remote: 'Desktop title', local: 'Transcript title' });
+
+  // A rename in Desktop reaches an unchanged transcript; a removed session drops its title.
+  desktop('local_a.json', { cliSessionId: 'remote', title: 'Renamed in Desktop' });
+  assert.deepEqual(titles(), { remote: 'Renamed in Desktop', local: 'Transcript title' });
+  fs.rmSync(path.join(store, 'local_a.json'));
+  assert.deepEqual(titles(), { remote: undefined, local: 'Transcript title' });
+});
+
+test('a removed Desktop title also leaves anchored month and all-time rows on watch ticks', async (t) => {
+  const { collectUsageOnce, localTodayKey } = require('../../src/shared/collector');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'token-monitor-claude-desktop-anchor-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const projects = path.join(home, '.claude', 'projects', 'p');
+  fs.mkdirSync(projects, { recursive: true });
+  fs.writeFileSync(path.join(projects, 'native.jsonl'), `${JSON.stringify({ type: 'user', message: { content: 'hi' } })}\n`);
+  const store = path.join(home, 'Library', 'Application Support', 'Claude', 'claude-code-sessions', 'account', 'org');
+  fs.mkdirSync(store, { recursive: true });
+  const desktop = (title) => fs.writeFileSync(path.join(store, 'local_a.json'), JSON.stringify({ cliSessionId: 'native', title }));
+  desktop('Desktop title');
+  let captured;
+  const options = {
+    clients: 'claude', homeDir: home, projectsEnabled: false, historyEnabled: false,
+    wslScanEnabled: false, osInfo: {},
+    sessionMetadataDeps: { scopedHome: true, claudeMetadataDeps: { cache: new Map() } },
+    runTokscale: async () => ({ entries: [{ client: 'claude', sessionId: 'native', model: 'claude-opus', input: 10, output: 0, cost: 0 }] }),
+    onAnchorComputed: (value) => { captured = value; }
+  };
+  const initial = await collectUsageOnce(options);
+  const anchor = {
+    dateKey: localTodayKey(), today: initial.today, month: initial.month, allTime: initial.allTime,
+    todayPartitions: captured.todayPartitions, t3Titles: captured.t3Titles, catalogTitleSources: captured.catalogTitleSources
+  };
+  const watch = async () => {
+    const summary = await collectUsageOnce({ ...options, todayOnlyAnchor: anchor });
+    anchor.todayPartitions = captured.todayPartitions;
+    anchor.todayT3Titles = captured.t3Titles;
+    anchor.catalogTitleSources = captured.catalogTitleSources;
+    return summary;
+  };
+  const titles = (summary) => ['today', 'month', 'allTime'].map((period) => summary[period].sessions['claude:native'].title || '');
+
+  assert.deepEqual(titles(initial), ['Desktop title', 'Desktop title', 'Desktop title']);
+  // The ledger entry must not be replayed as a T3 override over a Desktop rename.
+  desktop('Renamed in Desktop');
+  assert.deepEqual(titles(await watch()), ['Renamed in Desktop', 'Renamed in Desktop', 'Renamed in Desktop']);
+  const readdirSync = fs.readdirSync;
+  for (const dir of [path.dirname(path.dirname(store)), path.dirname(store), store]) {
+    t.mock.method(fs, 'readdirSync', (target, ...args) => {
+      if (target === dir) throw Object.assign(new Error('directory unavailable'), { code: 'EACCES' });
+      return readdirSync(target, ...args);
+    });
+    try {
+      assert.deepEqual(titles(await watch()), ['Renamed in Desktop', 'Renamed in Desktop', 'Renamed in Desktop']);
+      assert.equal(captured.t3Titles['claude:native'], 'Renamed in Desktop');
+    } finally { fs.readdirSync.mock.restore(); }
+  }
+  fs.rmSync(path.join(store, 'local_a.json'));
+  fs.writeFileSync(path.join(store, 'local_unrelated.json'), '{');
+  const full = await collectUsageOnce({ ...options, onProgress: () => {}, sessionMetadataFallback: anchor });
+  assert.deepEqual(titles(full), ['', '', '']);
+  assert.equal(captured.t3Titles['claude:native'], null);
+  anchor.todayT3Titles = captured.t3Titles;
+  assert.deepEqual(titles(await watch()), ['', '', '']);
+  assert.deepEqual(titles(await watch()), ['', '', '']);
+});
+
+test('Desktop titles are also read from the Windows MSIX data root', (t) => {
+  const { readDesktopSessionTitles } = require('../../src/shared/providers/claude/desktopSessionTitles');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'token-monitor-claude-desktop-msix-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const store = path.join(home, 'AppData', 'Local', 'Claude-Data', 'claude_pzs8sxrjxfjjc', 'claude-code-sessions', 'account', 'org');
+  fs.mkdirSync(store, { recursive: true });
+  fs.writeFileSync(path.join(store, 'local_a.json'), JSON.stringify({ cliSessionId: 'msix', title: 'MSIX title' }));
+  // Only the publisher-scoped `claude_*` directories hold Desktop state.
+  const other = path.join(home, 'AppData', 'Local', 'Claude-Data', 'other', 'claude-code-sessions', 'account', 'org');
+  fs.mkdirSync(other, { recursive: true });
+  fs.writeFileSync(path.join(other, 'local_b.json'), JSON.stringify({ cliSessionId: 'other', title: 'Unrelated' }));
+
+  assert.deepEqual(readDesktopSessionTitles(home, new Set(['msix', 'other'])).titles, new Map([['msix', 'MSIX title']]));
+});
+
+test('the MSIX data root follows LOCALAPPDATA except for a scoped home', (t) => {
+  const { resolveSessionMetadata } = require('../../src/shared/providers/claude/sessionMetadata');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'token-monitor-claude-desktop-localappdata-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const projects = path.join(home, '.claude', 'projects', 'p');
+  fs.mkdirSync(projects, { recursive: true });
+  fs.writeFileSync(path.join(projects, 'msix.jsonl'), `${JSON.stringify({ type: 'user', message: { content: 'hi' } })}\n`);
+  // A relocated LocalAppData that is not `<home>/AppData/Local`.
+  const localAppData = path.join(home, 'relocated-local');
+  const store = path.join(localAppData, 'Claude-Data', 'claude_pzs8sxrjxfjjc', 'claude-code-sessions', 'account', 'org');
+  fs.mkdirSync(store, { recursive: true });
+  fs.writeFileSync(path.join(store, 'local_a.json'), JSON.stringify({ cliSessionId: 'msix', title: 'MSIX title' }));
+  const title = (scopedHome, env = { LOCALAPPDATA: localAppData }) => resolveSessionMetadata(new Set(['msix']), {
+    home, metadata: new Map(),
+    deps: { scopedHome, env, claudeMetadataDeps: { cache: new Map() } },
+    fileSessionMetadata: (_id, _file, meta) => ({ ...meta })
+  }).get('msix').title;
+
+  assert.equal(title(false), 'MSIX title');
+  // A worker's env copy is case-sensitive, so another casing must still match.
+  assert.equal(title(false, { LocalAppData: localAppData }), 'MSIX title');
+  assert.equal(title(true), undefined);
+});
+
+test('a Desktop session file deleted after listing drops its title; other read errors keep it', (t) => {
+  const { readDesktopSessionTitles } = require('../../src/shared/providers/claude/desktopSessionTitles');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'token-monitor-claude-desktop-race-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const store = path.join(home, 'Library', 'Application Support', 'Claude', 'claude-code-sessions', 'account', 'org');
+  fs.mkdirSync(store, { recursive: true });
+  const file = path.join(store, 'local_a.json');
+  fs.writeFileSync(file, JSON.stringify({ cliSessionId: 'session', title: 'Old title' }));
+  const ids = new Set(['session']);
+  assert.equal(readDesktopSessionTitles(home, ids).titles.get('session'), 'Old title');
+
+  // The file is still listed, but reading it fails between the two steps.
+  const statSync = fs.statSync;
+  const failWith = (code) => t.mock.method(fs, 'statSync', (target, ...rest) => {
+    if (target === file) throw Object.assign(new Error(code), { code });
+    return statSync(target, ...rest);
+  });
+  failWith('EIO');
+  assert.equal(readDesktopSessionTitles(home, ids).titles.get('session'), 'Old title');
+  fs.statSync.mock.restore();
+  failWith('ENOENT');
+  assert.equal(readDesktopSessionTitles(home, ids).titles.get('session'), undefined);
+});
+
+test('Desktop title read failures preserve the saved ledger on a cold collection', async (t) => {
+  const { collectUsageOnce, localTodayKey } = require('../../src/shared/collector');
+  for (const failure of ['root', 'account', 'org', 'msix-discovery', 'file', 'json', 'missing-store']) {
+    await t.test(failure, async (t) => {
+      const home = fs.mkdtempSync(path.join(os.tmpdir(), 'token-monitor-desktop-title-cold-'));
+      t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+      const projects = path.join(home, '.claude', 'projects', 'p');
+      fs.mkdirSync(projects, { recursive: true });
+      fs.writeFileSync(path.join(projects, 'native.jsonl'), `${JSON.stringify({ type: 'user', message: { content: 'hi' } })}\n`);
+      const msixData = path.join(home, 'AppData', 'Local', 'Claude-Data');
+      const root = failure === 'msix-discovery'
+        ? path.join(msixData, 'claude_publisher', 'claude-code-sessions')
+        : path.join(home, 'Library', 'Application Support', 'Claude', 'claude-code-sessions');
+      const store = path.join(root, 'account', 'org');
+      const file = path.join(store, 'local_a.json');
+      if (failure !== 'missing-store') {
+        fs.mkdirSync(store, { recursive: true });
+        fs.writeFileSync(file, failure === 'json' ? '{' : JSON.stringify({ cliSessionId: 'native', title: 'Current title' }));
+      }
+      let captured;
+      const ledger = { t3Titles: { 'claude:native': 'Saved Desktop title' }, catalogTitleSources: { 'claude:native': 'claude-desktop' } };
+      const options = {
+        clients: 'claude', homeDir: home, projectsEnabled: false, historyEnabled: false,
+        wslScanEnabled: false, osInfo: {}, sessionMetadataFallback: ledger,
+        sessionMetadataDeps: { scopedHome: true, claudeMetadataDeps: { cache: new Map() } },
+        runTokscale: async () => ({ entries: [{ client: 'claude', sessionId: 'native', model: 'claude-opus', input: 10, output: 0, cost: 0 }] }),
+        onAnchorComputed: (value) => { captured = value; }
+      };
+      const titles = summary => ['today', 'month', 'allTime'].map(period => summary[period].sessions['claude:native'].title || '');
+      const blockedDir = { root, account: path.dirname(store), org: store, 'msix-discovery': msixData }[failure];
+      if (blockedDir) {
+        const readdirSync = fs.readdirSync;
+        t.mock.method(fs, 'readdirSync', (target, ...args) => {
+          if (target === blockedDir) throw Object.assign(new Error('directory unavailable'), { code: 'EACCES' });
+          return readdirSync(target, ...args);
+        });
+      } else if (failure === 'file') {
+        const readFileSync = fs.readFileSync;
+        t.mock.method(fs, 'readFileSync', (target, ...args) => {
+          if (target === file) throw Object.assign(new Error('file unavailable'), { code: 'EIO' });
+          return readFileSync(target, ...args);
+        });
+      }
+      const initial = await collectUsageOnce(options);
+      assert.deepEqual(titles(initial), ['Saved Desktop title', 'Saved Desktop title', 'Saved Desktop title']);
+      assert.equal(captured.t3Titles['claude:native'], 'Saved Desktop title');
+      t.mock.restoreAll();
+      const anchor = {
+        dateKey: localTodayKey(), today: initial.today, month: initial.month, allTime: initial.allTime,
+        todayPartitions: captured.todayPartitions, t3Titles: captured.t3Titles, catalogTitleSources: captured.catalogTitleSources
+      };
+      const watch = async () => {
+        const summary = await collectUsageOnce({ ...options, sessionMetadataFallback: undefined, todayOnlyAnchor: anchor });
+        anchor.todayPartitions = captured.todayPartitions;
+        anchor.todayT3Titles = captured.t3Titles;
+        anchor.catalogTitleSources = captured.catalogTitleSources;
+        return summary;
+      };
+      fs.mkdirSync(store, { recursive: true });
+      fs.writeFileSync(file, JSON.stringify({ cliSessionId: 'native', title: 'Recovered title' }));
+      assert.deepEqual(titles(await watch()), ['Recovered title', 'Recovered title', 'Recovered title']);
+      fs.rmSync(file);
+      assert.deepEqual(titles(await watch()), ['', '', '']);
+      assert.deepEqual(titles(await watch()), ['', '', '']);
+    });
+  }
+});
+
+test('MSIX discovery failures reuse cached roots without crossing scoped homes', (t) => {
+  const { readDesktopSessionTitles } = require('../../src/shared/providers/claude/desktopSessionTitles');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'token-monitor-desktop-msix-unavailable-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const msixData = path.join(home, 'AppData', 'Local', 'Claude-Data');
+  const store = path.join(msixData, 'claude_publisher', 'claude-code-sessions', 'account', 'org');
+  fs.mkdirSync(store, { recursive: true });
+  const file = path.join(store, 'local_a.json');
+  fs.writeFileSync(file, JSON.stringify({ cliSessionId: 'session', title: 'Cached title' }));
+  const ids = new Set(['session']);
+  assert.equal(readDesktopSessionTitles(home, ids).titles.get('session'), 'Cached title');
+  const readdirSync = fs.readdirSync;
+  t.mock.method(fs, 'readdirSync', (target, ...args) => {
+    if (target === msixData) throw Object.assign(new Error('discovery unavailable'), { code: 'EACCES' });
+    return readdirSync(target, ...args);
+  });
+  assert.equal(readDesktopSessionTitles(home, ids).titles.get('session'), 'Cached title');
+  assert.equal(readDesktopSessionTitles(path.join(home, 'scoped'), ids).titles.size, 0);
+  fs.readdirSync.mock.restore();
+  fs.rmSync(file);
+  assert.equal(readDesktopSessionTitles(home, ids).titles.has('session'), false);
 });
