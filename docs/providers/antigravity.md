@@ -102,7 +102,7 @@ Antigravity quota collection starts in `fetchAntigravityLimits()` in `src/shared
 
 ### Source order
 
-Without enabled managed accounts, Token Monitor tries the signed-in `agy` CLI first. The print-mode report has no account identity, so Token Monitor shows it as a local reading. If the CLI is unavailable, unsupported, or returns no usable quota, Token Monitor tries local RPC. If the CLI fails temporarily and RPC supplies no fresh reading, the last CLI quota stays visible as unavailable. With enabled managed accounts, Token Monitor uses the identified RPC and OAuth readings to keep the accounts separate.
+Without enabled managed accounts, Token Monitor tries the signed-in `agy` CLI first. The print-mode report has no account identity, so Token Monitor shows it as a local reading. The report names no plan either, so a CLI reading borrows the plan label from local RPC: at most once every six hours after a plan is confirmed, or every 30 minutes while it is not, and only when a quota window resets at the same instant in both readings, because the CLI and the app can be signed into different Google accounts. A failed lookup keeps the last confirmed plan and never fails the CLI reading. The borrowed plan does not give the reading an account identity. If the CLI is unavailable, unsupported, or returns no usable quota, Token Monitor tries local RPC. If the CLI fails temporarily and RPC supplies no fresh reading, the last CLI quota stays visible as unavailable. With enabled managed accounts, Token Monitor uses the identified RPC and OAuth readings to keep the accounts separate.
 
 Local RPC probes try the running sources in this order. A desktop installation can supply quota on its own.
 

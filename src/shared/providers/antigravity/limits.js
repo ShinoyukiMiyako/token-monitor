@@ -158,6 +158,56 @@ function anonymousRpcRemoval(reading, options, deps) {
     replacementAccount: { accountKey: reading.accountKey } };
 }
 
+// The CLI's /usage report names neither the account nor its plan; the running
+// app's local RPC names both. A CLI reading borrows the plan from that RPC, the
+// path the CLI replaced for quota, so it is asked rarely: once per
+// CLI_PLAN_REFRESH_MS after a plan is confirmed, and only when the runtime
+// supplies the state map that holds that bound. The CLI and the app can be
+// signed into different Google accounts, so the plan is taken only when a quota
+// window resets at the same instant in both readings.
+const CLI_PLAN_STATE_KEY = 'antigravity.cli-plan';
+const CLI_PLAN_REFRESH_MS = 6 * 60 * 60 * 1000;
+const CLI_PLAN_RETRY_MS = 30 * 60 * 1000;
+
+// true: a shared window resets at the same instant. false: one resets at a
+// different instant, so these are different accounts. null: no window carries a
+// reset in both, which proves neither.
+function sameAccountResets(cli, rpc) {
+  const rpcResets = new Map();
+  for (const window of rpc?.windows || []) {
+    const at = Date.parse(window?.resetTime);
+    if (at > 0) rpcResets.set(`${window.kind}:${window.name}`, at);
+  }
+  let matched = null;
+  for (const window of cli.windows) {
+    const at = Date.parse(window?.resetTime);
+    const rpcAt = rpcResets.get(`${window.kind}:${window.name}`);
+    if (!(at > 0) || rpcAt === undefined) continue;
+    if (rpcAt !== at) return false;
+    matched = true;
+  }
+  return matched;
+}
+
+async function cliPlanFromRpc(cli, probeFn, nowMs, deps) {
+  const state = deps.providerRuntimeState;
+  if (!(state instanceof Map)) return '';
+  const cached = state.get(CLI_PLAN_STATE_KEY);
+  if (cached && nowMs < cached.nextAt) return cached.plan;
+  let snapshot = null;
+  try {
+    snapshot = await probeFn(deps);
+  } catch (error) {
+    if (deps.signal?.aborted) throw error;
+    // The plan decorates a quota already read, and an absent app is the common
+    // case here, so a failed lookup keeps the last confirmed plan and retries.
+  }
+  const same = snapshot && snapshot.accountPlan ? sameAccountResets(cli, snapshot) : null;
+  const plan = same === true ? snapshot.accountPlan : same === false || !cached ? '' : cached.plan;
+  state.set(CLI_PLAN_STATE_KEY, { plan, nextAt: nowMs + (same === true ? CLI_PLAN_REFRESH_MS : CLI_PLAN_RETRY_MS) });
+  return plan;
+}
+
 async function fetchAntigravityLimits(options = {}, deps = {}) {
   if (options.antigravityAccountSlots?.length) options = { ...options, antigravityManagedAccounts: mergedOwnerAccounts(options, 'antigravity', options.antigravityManagedAccounts || []).map(account => ({ ...account, credentials: account.credentials })) };
   const nowMs = (deps.now || Date.now)();
@@ -188,7 +238,8 @@ async function fetchAntigravityLimits(options = {}, deps = {}) {
     try {
       const cli = await readCli(deps);
       if (cli) {
-        const reading = mapAntigravitySnapshot(cli, { nowMs, source: 'cli', deviceId: options.deviceId });
+        const accountPlan = await cliPlanFromRpc(cli, probeFn, nowMs, deps);
+        const reading = mapAntigravitySnapshot({ ...cli, accountPlan }, { nowMs, source: 'cli', deviceId: options.deviceId });
         const removals = retireLocalSource(reading, 'cli');
         return removals.length ? [reading, ...removals] : reading;
       }

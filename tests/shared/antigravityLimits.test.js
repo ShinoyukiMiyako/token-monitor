@@ -1036,6 +1036,72 @@ test('local Antigravity uses CLI quota before RPC', async () => {
   assert.equal(result.windows[0].remainingPercent, 75);
 });
 
+test('a CLI reading borrows its plan from the same account over local RPC, at most every six hours', async () => {
+  const resetTime = '2026-12-09T06:05:10Z';
+  const cliWindows = [
+    { name: 'Gemini weekly', kind: 'weekly', remainingFraction: 0.99, resetTime },
+    { name: 'Claude/GPT weekly', kind: 'weekly', remainingFraction: 1, resetTime: null }
+  ];
+  let now = Date.parse('2026-12-02T06:00:00Z');
+  let probes = 0;
+  const deps = {
+    now: () => now,
+    providerRuntimeState: new Map(),
+    antigravityCliQuota: async () => ({ sourceDetail: 'cli', windows: cliWindows }),
+    antigravityProbe: async () => {
+      probes += 1;
+      return {
+        accountPlan: 'Google AI Ultra',
+        accountEmail: 'user@example.com',
+        windows: [{ name: 'Gemini weekly', kind: 'weekly', remainingFraction: 0.98, resetTime: '2026-12-09T06:05:10.000Z' }]
+      };
+    }
+  };
+  const first = await fetchAntigravityLimits({ deviceId: 'device' }, deps);
+  assert.equal(first.source, 'cli');
+  assert.equal(first.accountLabel, 'Ultra');
+  assert.equal(first.accountEmail, '', 'the CLI reading stays anonymous');
+  assert.equal(first.windows[0].remainingPercent, 99, 'quota still comes from the CLI');
+  now += 5 * 60 * 60 * 1000;
+  assert.equal((await fetchAntigravityLimits({ deviceId: 'device' }, deps)).accountLabel, 'Ultra');
+  assert.equal(probes, 1, 'a confirmed plan is not asked again inside six hours');
+  now += 60 * 60 * 1000;
+  await fetchAntigravityLimits({ deviceId: 'device' }, deps);
+  assert.equal(probes, 2);
+});
+
+test('a CLI reading never takes the plan of a different account and keeps the last one when the app is gone', async () => {
+  let now = Date.parse('2026-12-02T06:00:00Z');
+  let rpc = { accountPlan: 'Google AI Pro', windows: [{ name: 'Gemini weekly', kind: 'weekly', remainingFraction: 0.5, resetTime: '2026-12-08T01:00:00Z' }] };
+  let probes = 0;
+  const deps = {
+    now: () => now,
+    providerRuntimeState: new Map(),
+    antigravityCliQuota: async () => ({
+      windows: [{ name: 'Gemini weekly', kind: 'weekly', remainingFraction: 0.9, resetTime: '2026-12-09T06:05:10Z' }]
+    }),
+    antigravityProbe: async () => {
+      probes += 1;
+      if (!rpc) throw Object.assign(new Error('not running'), { status: 'notConfigured' });
+      return rpc;
+    }
+  };
+  assert.equal((await fetchAntigravityLimits({}, deps)).accountLabel, '', 'different reset instants mean another account');
+  now += 10 * 60 * 1000;
+  await fetchAntigravityLimits({}, deps);
+  assert.equal(probes, 1, 'an unconfirmed plan waits before asking again');
+
+  now += 30 * 60 * 1000;
+  rpc = { accountPlan: 'Google AI Ultra', windows: [{ name: 'Gemini weekly', kind: 'weekly', remainingFraction: 0.9, resetTime: '2026-12-09T06:05:10Z' }] };
+  assert.equal((await fetchAntigravityLimits({}, deps)).accountLabel, 'Ultra');
+
+  now += 6 * 60 * 60 * 1000;
+  rpc = null;
+  const closed = await fetchAntigravityLimits({}, deps);
+  assert.equal(closed.status, 'ok');
+  assert.equal(closed.accountLabel, 'Ultra', 'a closed app keeps the last confirmed plan');
+});
+
 test('an unavailable Antigravity CLI falls back to RPC in order', async () => {
   const calls = [];
   const result = await fetchAntigravityLimits({}, {
