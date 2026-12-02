@@ -25,11 +25,11 @@
 <!-- app-update-notes:en:end -->
 ## Download
 
-- **macOS Apple Silicon** — [Token-Monitor-0.102.1-arm64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.102.1/Token-Monitor-0.102.1-arm64.dmg)
-- **macOS Intel** — [Token-Monitor-0.102.1-x64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.102.1/Token-Monitor-0.102.1-x64.dmg)
-- **Windows Installer** — [Token-Monitor-Setup-0.102.1.exe](https://github.com/Javis603/token-monitor/releases/download/v0.102.1/Token-Monitor-Setup-0.102.1.exe) (recommended)
-- **Windows Portable** — [Token-Monitor-0.102.1.exe](https://github.com/Javis603/token-monitor/releases/download/v0.102.1/Token-Monitor-0.102.1.exe) (no install required)
-- **Linux x64** — [Token-Monitor-0.102.1.AppImage](https://github.com/Javis603/token-monitor/releases/download/v0.102.1/Token-Monitor-0.102.1.AppImage)
+- **macOS Apple Silicon** — [Token-Monitor-0.103.0-arm64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.103.0/Token-Monitor-0.103.0-arm64.dmg)
+- **macOS Intel** — [Token-Monitor-0.103.0-x64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.103.0/Token-Monitor-0.103.0-x64.dmg)
+- **Windows Installer** — [Token-Monitor-Setup-0.103.0.exe](https://github.com/Javis603/token-monitor/releases/download/v0.103.0/Token-Monitor-Setup-0.103.0.exe) (recommended)
+- **Windows Portable** — [Token-Monitor-0.103.0.exe](https://github.com/Javis603/token-monitor/releases/download/v0.103.0/Token-Monitor-0.103.0.exe) (no install required)
+- **Linux x64** — [Token-Monitor-0.103.0.AppImage](https://github.com/Javis603/token-monitor/releases/download/v0.103.0/Token-Monitor-0.103.0.AppImage)
 
 <details>
 <summary><strong>First launch and other notes</strong></summary>
@@ -87,11 +87,11 @@ Tokscale is bundled with this app and updated through Token Monitor releases. Se
 
 ## 下载
 
-- **macOS Apple Silicon** — [Token-Monitor-0.102.1-arm64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.102.1/Token-Monitor-0.102.1-arm64.dmg)
-- **macOS Intel** — [Token-Monitor-0.102.1-x64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.102.1/Token-Monitor-0.102.1-x64.dmg)
-- **Windows 安装版** — [Token-Monitor-Setup-0.102.1.exe](https://github.com/Javis603/token-monitor/releases/download/v0.102.1/Token-Monitor-Setup-0.102.1.exe)（推荐）
-- **Windows 便携版** — [Token-Monitor-0.102.1.exe](https://github.com/Javis603/token-monitor/releases/download/v0.102.1/Token-Monitor-0.102.1.exe)（免安装）
-- **Linux x64** — [Token-Monitor-0.102.1.AppImage](https://github.com/Javis603/token-monitor/releases/download/v0.102.1/Token-Monitor-0.102.1.AppImage)
+- **macOS Apple Silicon** — [Token-Monitor-0.103.0-arm64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.103.0/Token-Monitor-0.103.0-arm64.dmg)
+- **macOS Intel** — [Token-Monitor-0.103.0-x64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.103.0/Token-Monitor-0.103.0-x64.dmg)
+- **Windows 安装版** — [Token-Monitor-Setup-0.103.0.exe](https://github.com/Javis603/token-monitor/releases/download/v0.103.0/Token-Monitor-Setup-0.103.0.exe)（推荐）
+- **Windows 便携版** — [Token-Monitor-0.103.0.exe](https://github.com/Javis603/token-monitor/releases/download/v0.103.0/Token-Monitor-0.103.0.exe)（免安装）
+- **Linux x64** — [Token-Monitor-0.103.0.AppImage](https://github.com/Javis603/token-monitor/releases/download/v0.103.0/Token-Monitor-0.103.0.AppImage)
 
 <details>
 <summary><strong>首次启动与其他说明</strong></summary>
@@ -122,7 +122,7 @@ Tokscale 已随应用内置，并通过 Token Monitor 发布版本更新。你�
 ---
 
 <details>
-<summary><strong>Full Changelog:</strong> <a href="https://github.com/Javis603/token-monitor/compare/v0.102.0...v0.102.1">v0.102.0...v0.102.1</a></summary>
+<summary><strong>Full Changelog:</strong> <a href="https://github.com/Javis603/token-monitor/compare/v0.102.0...v0.103.0">v0.102.0...v0.103.0</a></summary>
 
 <!-- github-generated-release-notes -->
 
@@ -162,11 +162,11 @@ Tokscale 已随应用内置，并通过 Token Monitor 发布版本更新。你�
 
 ## 下載
 
-- **macOS Apple Silicon** — [Token-Monitor-0.102.1-arm64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.102.1/Token-Monitor-0.102.1-arm64.dmg)
-- **macOS Intel** — [Token-Monitor-0.102.1-x64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.102.1/Token-Monitor-0.102.1-x64.dmg)
-- **Windows 安裝版** — [Token-Monitor-Setup-0.102.1.exe](https://github.com/Javis603/token-monitor/releases/download/v0.102.1/Token-Monitor-Setup-0.102.1.exe)（推薦）
-- **Windows 便攜版** — [Token-Monitor-0.102.1.exe](https://github.com/Javis603/token-monitor/releases/download/v0.102.1/Token-Monitor-0.102.1.exe)（免安裝）
-- **Linux x64** — [Token-Monitor-0.102.1.AppImage](https://github.com/Javis603/token-monitor/releases/download/v0.102.1/Token-Monitor-0.102.1.AppImage)
+- **macOS Apple Silicon** — [Token-Monitor-0.103.0-arm64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.103.0/Token-Monitor-0.103.0-arm64.dmg)
+- **macOS Intel** — [Token-Monitor-0.103.0-x64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.103.0/Token-Monitor-0.103.0-x64.dmg)
+- **Windows 安裝版** — [Token-Monitor-Setup-0.103.0.exe](https://github.com/Javis603/token-monitor/releases/download/v0.103.0/Token-Monitor-Setup-0.103.0.exe)（推薦）
+- **Windows 便攜版** — [Token-Monitor-0.103.0.exe](https://github.com/Javis603/token-monitor/releases/download/v0.103.0/Token-Monitor-0.103.0.exe)（免安裝）
+- **Linux x64** — [Token-Monitor-0.103.0.AppImage](https://github.com/Javis603/token-monitor/releases/download/v0.103.0/Token-Monitor-0.103.0.AppImage)
 
 </details>
 
@@ -201,11 +201,11 @@ Tokscale 已随应用内置，并通过 Token Monitor 发布版本更新。你�
 
 ## 다운로드
 
-- **macOS Apple Silicon** — [Token-Monitor-0.102.1-arm64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.102.1/Token-Monitor-0.102.1-arm64.dmg)
-- **macOS Intel** — [Token-Monitor-0.102.1-x64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.102.1/Token-Monitor-0.102.1-x64.dmg)
-- **Windows 설치 버전** — [Token-Monitor-Setup-0.102.1.exe](https://github.com/Javis603/token-monitor/releases/download/v0.102.1/Token-Monitor-Setup-0.102.1.exe) (권장)
-- **Windows 포터블 버전** — [Token-Monitor-0.102.1.exe](https://github.com/Javis603/token-monitor/releases/download/v0.102.1/Token-Monitor-0.102.1.exe) (설치 필요 없음)
-- **Linux x64** — [Token-Monitor-0.102.1.AppImage](https://github.com/Javis603/token-monitor/releases/download/v0.102.1/Token-Monitor-0.102.1.AppImage)
+- **macOS Apple Silicon** — [Token-Monitor-0.103.0-arm64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.103.0/Token-Monitor-0.103.0-arm64.dmg)
+- **macOS Intel** — [Token-Monitor-0.103.0-x64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.103.0/Token-Monitor-0.103.0-x64.dmg)
+- **Windows 설치 버전** — [Token-Monitor-Setup-0.103.0.exe](https://github.com/Javis603/token-monitor/releases/download/v0.103.0/Token-Monitor-Setup-0.103.0.exe) (권장)
+- **Windows 포터블 버전** — [Token-Monitor-0.103.0.exe](https://github.com/Javis603/token-monitor/releases/download/v0.103.0/Token-Monitor-0.103.0.exe) (설치 필요 없음)
+- **Linux x64** — [Token-Monitor-0.103.0.AppImage](https://github.com/Javis603/token-monitor/releases/download/v0.103.0/Token-Monitor-0.103.0.AppImage)
 
 </details>
 
@@ -240,11 +240,11 @@ Tokscale 已随应用内置，并通过 Token Monitor 发布版本更新。你�
 
 ## ダウンロード
 
-- **macOS Apple Silicon** — [Token-Monitor-0.102.1-arm64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.102.1/Token-Monitor-0.102.1-arm64.dmg)
-- **macOS Intel** — [Token-Monitor-0.102.1-x64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.102.1/Token-Monitor-0.102.1-x64.dmg)
-- **Windows インストーラー** — [Token-Monitor-Setup-0.102.1.exe](https://github.com/Javis603/token-monitor/releases/download/v0.102.1/Token-Monitor-Setup-0.102.1.exe)（推奨）
-- **Windows ポータブル版** — [Token-Monitor-0.102.1.exe](https://github.com/Javis603/token-monitor/releases/download/v0.102.1/Token-Monitor-0.102.1.exe)（インストール不要）
-- **Linux x64** — [Token-Monitor-0.102.1.AppImage](https://github.com/Javis603/token-monitor/releases/download/v0.102.1/Token-Monitor-0.102.1.AppImage)
+- **macOS Apple Silicon** — [Token-Monitor-0.103.0-arm64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.103.0/Token-Monitor-0.103.0-arm64.dmg)
+- **macOS Intel** — [Token-Monitor-0.103.0-x64.dmg](https://github.com/Javis603/token-monitor/releases/download/v0.103.0/Token-Monitor-0.103.0-x64.dmg)
+- **Windows インストーラー** — [Token-Monitor-Setup-0.103.0.exe](https://github.com/Javis603/token-monitor/releases/download/v0.103.0/Token-Monitor-Setup-0.103.0.exe)（推奨）
+- **Windows ポータブル版** — [Token-Monitor-0.103.0.exe](https://github.com/Javis603/token-monitor/releases/download/v0.103.0/Token-Monitor-0.103.0.exe)（インストール不要）
+- **Linux x64** — [Token-Monitor-0.103.0.AppImage](https://github.com/Javis603/token-monitor/releases/download/v0.103.0/Token-Monitor-0.103.0.AppImage)
 
 </details>
 
